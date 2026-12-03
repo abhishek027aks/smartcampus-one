@@ -34,3 +34,15 @@ docker compose --env-file .env.production -f docker-compose.production.yml exec 
 ~~~
 
 After DNS and HTTPS are active, verify the app URL and /api/health, sign in as the platform administrator, and provision the first college and its administrator.
+
+## Same Wi-Fi without internet
+
+Build the frontend once and keep PostgreSQL running on the host PC. Find the host's Wi-Fi IPv4 address with ipconfig. From the backend directory, start the LAN server.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m scripts.serve_lan --host 192.168.31.187
+~~~
+
+Replace the address with the host's Wi-Fi address. The server prints the HTTPS URL and a public CA certificate path. Transfer only smartcampus-lan-ca.crt to your own client devices and trust it as a CA before opening the HTTPS URL. The browser can then use the camera and install the app. Remove the CA from a client when it no longer uses this LAN server. Sign in again after restarting the LAN server.
+
+The host PC must stay on. If another device cannot connect, check Wi-Fi client isolation and have the host administrator allow inbound TCP 8443 on Wi-Fi from the local subnet. Devices on other networks need an internet connection and a public HTTPS deployment.
