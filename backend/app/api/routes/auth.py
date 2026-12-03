@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import create_access_token, decode_access_token, verify_password
-from app.models import User
+from app.models import College, User
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -23,7 +23,7 @@ def login(
         User.is_active.is_(True),
     ).first()
 
-    if not user or not verify_password(
+    if not user or not has_active_college(db, user) or not verify_password(
         form_data.password,
         user.password_hash,
     ):
@@ -47,11 +47,19 @@ def login(
         "token_type": "bearer",
         "user": {
             "id": user.id,
+            "full_name": user.full_name,
             "email": user.email,
             "role": user.role,
             "college_id": user.college_id,
         },
     }
+
+
+def has_active_college(db: Session, user: User) -> bool:
+    if user.role == "super_admin":
+        return True
+    college = db.get(College, user.college_id) if user.college_id is not None else None
+    return college is not None and college.is_active
 
 
 def get_current_user(
@@ -66,7 +74,7 @@ def get_current_user(
 
     try:
         payload = decode_access_token(token)
-        user_id = payload.get("sub")
+        user_id = int(payload.get("sub"))
 
         if not user_id:
             raise credentials_exception
@@ -75,11 +83,11 @@ def get_current_user(
         raise credentials_exception
 
     user = db.query(User).filter(
-        User.id == int(user_id),
+        User.id == user_id,
         User.is_active.is_(True),
     ).first()
 
-    if not user:
+    if not user or not has_active_college(db, user):
         raise credentials_exception
 
     return user
@@ -118,6 +126,7 @@ def require_college_access(
 def get_me(current_user: User = Depends(get_current_user)):
     return {
         "id": current_user.id,
+        "full_name": current_user.full_name,
         "email": current_user.email,
         "role": current_user.role,
         "college_id": current_user.college_id,

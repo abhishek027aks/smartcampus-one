@@ -7,6 +7,10 @@ from app.api.routes.timetable import router as timetable_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.attendance import router as attendance_router
 from app.api.routes.teachers import router as teachers_router
+from app.api.routes.notifications import router as notifications_router
+from app.api.routes.reports import router as reports_router
+from app.api.routes.admin import router as admin_router
+from app.api.routes.platform import router as platform_router
 
 
 settings = get_settings()
@@ -29,6 +33,10 @@ app.include_router(timetable_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(attendance_router, prefix="/api")
 app.include_router(teachers_router, prefix="/api")
+app.include_router(notifications_router, prefix="/api")
+app.include_router(reports_router, prefix="/api")
+app.include_router(admin_router, prefix="/api")
+app.include_router(platform_router, prefix="/api")
 
 
 @app.get("/")

@@ -1,7 +1,8 @@
+import { CampusTools, ManagementDashboard } from "./Management";
 ﻿import { FormEvent, useEffect, useRef, useState } from "react";
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
+  import.meta.env.VITE_API_BASE_URL || "/api";
 
 const DEVICE_SESSION_STORAGE_KEY = "smartcampus_device_session_id";
 
@@ -133,7 +134,15 @@ function App() {
     return <StudentDashboard user={user} logout={logout} />;
   }
 
-  if (user) {
+  if (user?.role === "college_admin") {
+    return <ManagementDashboard platform={false} logout={logout} />;
+  }
+
+  if (user?.role === "super_admin") {
+    return <ManagementDashboard platform logout={logout} />;
+  }
+
+  if (user?.role === "teacher") {
     return <TeacherDashboard user={user} logout={logout} />;
   }
 
@@ -803,6 +812,7 @@ function TeacherDashboard({
             </p>
           </div>
         </section>
+      <CampusTools role="teacher" sessionId={session?.session_id} />
       </section>
     </main>
   );
@@ -1335,6 +1345,7 @@ function StudentDashboard({
             </p>
           </div>
         </section>
+      <CampusTools role="student" />
       </section>
     </main>
   );

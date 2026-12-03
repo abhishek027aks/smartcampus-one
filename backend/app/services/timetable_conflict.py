@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from app.models import Room, Section, Subject, Timetable
+from app.models import Room, Section, Subject, Teacher, TeacherSubject, Timetable
 
 
 def check_timetable_conflicts(
@@ -37,6 +37,12 @@ def check_timetable_conflicts(
         Room.is_active.is_(True),
     ).first()
 
+    teacher = db.query(Teacher).filter(
+        Teacher.id == teacher_id,
+        Teacher.college_id == college_id,
+        Teacher.is_active.is_(True),
+    ).first()
+
     if not section:
         conflicts.append("Section does not belong to this college or is inactive.")
 
@@ -46,6 +52,9 @@ def check_timetable_conflicts(
     if not room:
         conflicts.append("Room does not belong to this college or is inactive.")
 
+    if not teacher:
+        conflicts.append("Teacher does not belong to this college or is inactive.")
+
     if room and section and section.capacity > room.capacity:
         conflicts.append(
             f"Room capacity ({room.capacity}) is smaller than section capacity ({section.capacity})."
@@ -53,6 +62,20 @@ def check_timetable_conflicts(
 
     if room and subject and subject.subject_type.lower() == "lab" and not room.is_lab:
         conflicts.append("Lab subject requires a laboratory room.")
+
+    if subject and section:
+        if subject.course_id != section.course_id:
+            conflicts.append("Subject and section belong to different courses.")
+        if subject.semester != section.semester:
+            conflicts.append("Subject and section belong to different semesters.")
+
+    if teacher and subject:
+        assignment = db.query(TeacherSubject).filter(
+            TeacherSubject.teacher_id == teacher.id,
+            TeacherSubject.subject_id == subject.id,
+        ).first()
+        if not assignment:
+            conflicts.append("Teacher is not assigned to this subject.")
 
     query = db.query(Timetable).filter(
         Timetable.college_id == college_id,

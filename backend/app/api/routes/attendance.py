@@ -3,6 +3,7 @@ from pathlib import Path
 import secrets
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import get_current_user, require_roles
@@ -14,7 +15,11 @@ from app.models import (
     Student,
     Subject,
     Teacher,
+    TeacherSection,
+    Timetable,
+    Notification,
 )
+from app.services.audit import log_action
 
 
 router = APIRouter(prefix="/attendance", tags=["Attendance"])
@@ -26,6 +31,16 @@ STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 def generate_session_code() -> str:
     return str(secrets.randbelow(900000) + 100000)
+
+
+class ManualAttendanceEntry(BaseModel):
+    student_id: int = Field(gt=0)
+    status: str = "present"
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class ManualAttendancePayload(BaseModel):
+    entries: list[ManualAttendanceEntry] = Field(min_length=1, max_length=500)
 
 
 @router.post("/sessions/start")
@@ -77,6 +92,29 @@ def start_attendance_session(
             status_code=403,
             detail="Teacher can start attendance only for their own account.",
         )
+
+    if current_user.role == "teacher":
+        section_assignment = db.query(TeacherSection).filter(
+            TeacherSection.teacher_id == teacher.id,
+            TeacherSection.section_id == section_id,
+        ).first()
+        if not section_assignment:
+            raise HTTPException(
+                status_code=403,
+                detail="Teacher is not assigned to this section.",
+            )
+        timetable_assignment = db.query(Timetable).filter(
+            Timetable.college_id == current_user.college_id,
+            Timetable.teacher_id == teacher.id,
+            Timetable.section_id == section_id,
+            Timetable.subject_id == subject_id,
+            Timetable.is_active.is_(True),
+        ).first()
+        if not timetable_assignment:
+            raise HTTPException(
+                status_code=403,
+                detail="Teacher is not scheduled for this section and subject.",
+            )
 
     # Security: a teacher can start attendance only for a subject
     # that is explicitly assigned to that teacher.
@@ -209,6 +247,98 @@ def close_attendance_session(
         "closed_at": session.closed_at,
         "is_active": session.is_active,
     }
+
+
+@router.post("/sessions/{session_id}/manual")
+def mark_manual_attendance(
+    session_id: int,
+    payload: ManualAttendancePayload,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_roles("teacher", "college_admin", "super_admin")),
+):
+    session = db.query(AttendanceSession).filter(
+        AttendanceSession.id == session_id,
+        AttendanceSession.college_id == current_user.college_id,
+    ).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Attendance session not found.")
+
+    if current_user.role == "teacher":
+        teacher = db.query(Teacher).filter(
+            Teacher.id == session.teacher_id,
+            Teacher.user_id == current_user.id,
+            Teacher.college_id == current_user.college_id,
+        ).first()
+        if not teacher:
+            raise HTTPException(status_code=403, detail="Teachers can update only their own sessions.")
+
+    student_ids = [entry.student_id for entry in payload.entries]
+    if len(student_ids) != len(set(student_ids)):
+        raise HTTPException(status_code=400, detail="Each student can appear only once.")
+
+    entries_by_student = {entry.student_id: entry for entry in payload.entries}
+    students = db.query(Student).filter(
+        Student.id.in_(student_ids),
+        Student.college_id == session.college_id,
+        Student.section_id == session.section_id,
+        Student.is_active.is_(True),
+    ).all()
+    if len(students) != len(student_ids):
+        raise HTTPException(status_code=400, detail="All students must belong to the session section.")
+
+    accepted_statuses = {"present", "absent", "late"}
+    invalid = [entry.status for entry in payload.entries if entry.status not in accepted_statuses]
+    if invalid:
+        raise HTTPException(status_code=400, detail="Status must be present, absent, or late.")
+
+    existing = {
+        record.student_id: record
+        for record in db.query(AttendanceRecord).filter(
+            AttendanceRecord.session_id == session.id,
+            AttendanceRecord.student_id.in_(student_ids),
+        ).all()
+    }
+    updated = 0
+    for student in students:
+        entry = entries_by_student[student.id]
+        record = existing.get(student.id)
+        if record:
+            record.status = entry.status
+            record.notes = entry.notes
+            record.verification_method = "manual"
+            updated += 1
+        else:
+            record = AttendanceRecord(
+                college_id=session.college_id,
+                session_id=session.id,
+                student_id=student.id,
+                status=entry.status,
+                marked_at=datetime.utcnow(),
+                notes=entry.notes,
+                verification_method="manual",
+            )
+            db.add(record)
+        db.flush()
+        log_action(
+            db,
+            college_id=session.college_id,
+            actor_user_id=current_user.id,
+            action="attendance.manual_updated",
+            entity_type="attendance_record",
+            entity_id=record.id,
+            details=f"student_id={student.id}; status={entry.status}",
+        )
+
+        db.add(Notification(
+            college_id=session.college_id,
+            user_id=student.user_id,
+            title="Attendance updated",
+            message=f"Your attendance was marked {entry.status}.",
+            notification_type="attendance",
+        ))
+
+    db.commit()
+    return {"message": "Manual attendance saved.", "created": len(students) - updated, "updated": updated}
 
 
 @router.post("/sessions/{session_id}/mark")
@@ -533,6 +663,20 @@ def get_attendance_photo(
             detail="You are not authorized to access this photo.",
         )
 
+    if current_user.role == "teacher":
+        owns_session = db.query(AttendanceSession).join(
+            Teacher, Teacher.id == AttendanceSession.teacher_id
+        ).filter(
+            AttendanceSession.id == record.session_id,
+            Teacher.user_id == current_user.id,
+            Teacher.college_id == current_user.college_id,
+        ).first()
+        if not owns_session:
+            raise HTTPException(
+                status_code=403,
+                detail="Teachers can access evidence only for their own sessions.",
+            )
+
     if not record.live_photo_path:
         raise HTTPException(
             status_code=404,
@@ -605,6 +749,31 @@ def get_attendance_session(
             status_code=404,
             detail="Attendance session not found.",
         )
+
+    if current_user.role == "teacher":
+        owns_session = db.query(Teacher).filter(
+            Teacher.id == session.teacher_id,
+            Teacher.user_id == current_user.id,
+            Teacher.college_id == current_user.college_id,
+        ).first()
+        if not owns_session:
+            raise HTTPException(
+                status_code=403,
+                detail="Teachers can access only their own attendance sessions.",
+            )
+
+    if current_user.role == "student":
+        student = db.query(Student).filter(
+            Student.user_id == current_user.id,
+            Student.college_id == current_user.college_id,
+            Student.section_id == session.section_id,
+            Student.is_active.is_(True),
+        ).first()
+        if not student:
+            raise HTTPException(
+                status_code=403,
+                detail="Students can access only sessions for their own section.",
+            )
 
     return {
         "id": session.id,

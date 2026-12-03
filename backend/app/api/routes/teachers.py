@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes.auth import get_current_user, require_roles
 from app.core.database import get_db
-from app.models import Section, Subject, Teacher, TeacherSubject
+from app.models import Section, Subject, Teacher, TeacherSection, TeacherSubject
 
 router = APIRouter(prefix="/teachers", tags=["Teachers"])
 
@@ -101,9 +101,11 @@ def get_my_sections(
 
     sections = (
         db.query(Section)
+        .join(TeacherSection, TeacherSection.section_id == Section.id)
         .filter(
             Section.college_id == current_user.college_id,
             Section.is_active.is_(True),
+            TeacherSection.teacher_id == teacher.id,
         )
         .order_by(Section.semester, Section.name)
         .all()

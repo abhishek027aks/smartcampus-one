@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smartcampus
+      POSTGRES_USER: smartcampus
+      POSTGRES_PASSWORD: ${SMARTCAMPUS_DB_PASSWORD:?Set SMARTCAMPUS_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "smartcampus", "-d", "smartcampus"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${SMARTCAMPUS_DATABASE_URL:?Set SMARTCAMPUS_DATABASE_URL}
+      SECRET_KEY: ${SMARTCAMPUS_SECRET_KEY:?Set SMARTCAMPUS_SECRET_KEY}
+      CORS_ORIGINS: https://${SMARTCAMPUS_DOMAIN:?Set SMARTCAMPUS_DOMAIN}
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    volumes:
+      - attendance_photos:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SMARTCAMPUS_DOMAIN: ${SMARTCAMPUS_DOMAIN:?Set SMARTCAMPUS_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deployment/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+
+volumes:
+  postgres_data:
+  attendance_photos:
+  caddy_data:
+  caddy_config:

@@ -7,10 +7,13 @@ from app.models.student import Student
 from app.models.subject import Subject
 from app.models.teacher import Teacher
 from app.models.teacher_subject import TeacherSubject
+from app.models.teacher_section import TeacherSection
 from app.models.timetable import Timetable
 from app.models.user import User
 from app.models.attendance_session import AttendanceSession
 from app.models.attendance_record import AttendanceRecord
+from app.models.audit_log import AuditLog
+from app.models.notification import Notification
 
 __all__ = [
     "College",
@@ -22,8 +25,11 @@ __all__ = [
     "Teacher",
     "Subject",
     "TeacherSubject",
+    "TeacherSection",
     "Room",
     "Timetable",
     "AttendanceSession",
     "AttendanceRecord",
+    "AuditLog",
+    "Notification",
 ]
